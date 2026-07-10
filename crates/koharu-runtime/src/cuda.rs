@@ -326,6 +326,11 @@ pub(crate) async fn ensure_ready(runtime: &Runtime) -> Result<()> {
             )?;
         }
 
+        #[cfg(target_os = "linux")]
+        {
+            create_symlinks_without_version(&install_dir)?;
+        }
+
         install.commit()?;
     }
 
@@ -339,6 +344,45 @@ pub(crate) async fn ensure_ready(runtime: &Runtime) -> Result<()> {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    {
+        preload_symlinks_without_version(&install_dir)?;
+    }
+
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn create_symlinks_without_version(install_dir: &std::path::Path) -> Result<()> {
+    for wheel in WHEELS {
+        for dylib in wheel.dylibs() {
+            if let Some(pos) = dylib.find(".so.") {
+                let unversioned = format!("{}{}", &dylib[..pos], ".so");
+                let link_path = install_dir.join(&unversioned);
+                if link_path.exists() || link_path.is_symlink() {
+                    let _ = std::fs::remove_file(&link_path);
+                }
+                std::os::unix::fs::symlink(dylib, &link_path)
+                    .with_context(|| format!("failed to create symlink `{}` to `{}`", link_path.display(), dylib))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn preload_symlinks_without_version(install_dir: &std::path::Path) -> Result<()> {
+    for wheel in WHEELS {
+        for dylib in wheel.dylibs() {
+            if let Some(pos) = dylib.find(".so.") {
+                let unversioned = format!("{}{}", &dylib[..pos], ".so");
+                let path = install_dir.join(unversioned);
+                if path.exists() {
+                    preload_library(&path)?;
+                }
+            }
+        }
+    }
     Ok(())
 }
 
