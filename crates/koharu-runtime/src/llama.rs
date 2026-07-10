@@ -260,8 +260,41 @@ pub(crate) async fn ensure_ready(runtime: &Runtime) -> Result<()> {
     }
 
     add_runtime_search_path(&install_dir)?;
+
+    #[cfg(target_os = "linux")]
+    {
+        let system_cuda_backend = std::path::Path::new("/usr/lib/libggml-cuda.so");
+        if system_cuda_backend.exists() {
+            tracing::info!("Detected system llama.cpp with CUDA support. Grafting system libraries...");
+            let symlinks = &[
+                ("libllama.so", "/usr/lib/libllama.so"),
+                ("libggml.so", "/usr/lib/libggml.so"),
+                ("libggml-base.so", "/usr/lib/libggml-base.so"),
+                ("libggml-cuda.so", "/usr/lib/libggml-cuda.so"),
+            ];
+            for &(link_name, target_path) in symlinks {
+                let link_path = install_dir.join(link_name);
+                if link_path.exists() || link_path.is_symlink() {
+                    let _ = std::fs::remove_file(&link_path);
+                }
+                if std::path::Path::new(target_path).exists() {
+                    std::os::unix::fs::symlink(target_path, &link_path)
+                        .with_context(|| format!("failed to symlink system library `{}` to `{}`", target_path, link_path.display()))?;
+                }
+            }
+        }
+    }
+
     for library in distribution.libraries() {
         preload_library(&install_dir.join(library))?;
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let link_path = install_dir.join("libggml-cuda.so");
+        if link_path.exists() {
+            preload_library(&link_path)?;
+        }
     }
 
     Ok(())
